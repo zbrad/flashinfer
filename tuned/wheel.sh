@@ -83,7 +83,7 @@ if [[ "${GPU_TUNED_NEEDS_AOT_JIT_CACHE}" == "true" ]]; then
     echo ""
     echo "Building the flashinfer-jit-cache wheel (AOT-compiled .so files, ${GPU_TUNED_VARIANT} only)"
     # shellcheck source=/dev/null
-    source "${REPO_ROOT}/scripts/jit_cache_build_common.sh"
+    source "${REPO_ROOT}/scripts/infra/jit_cache_build_common.sh"
     # Compile jobs: gpu_tuned_jobs unless AOT_MAX_JOBS_CAP is set (C5); the helper then also budgets memory per job.
     export AOT_MAX_JOBS_CAP="${AOT_MAX_JOBS_CAP:-$(gpu_tuned_jobs)}"
     compute_jit_cache_parallelism
