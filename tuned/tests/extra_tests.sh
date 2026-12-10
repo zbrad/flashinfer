@@ -9,7 +9,7 @@
 #   tuned/build/<cuda-tag>/venv must exist), then runs vllm's tuned/gb10_acceptance_test.sh with FLASHINFER_DISABLE_JIT=1 and an empty
 #   FLASHINFER_WORKSPACE_BASE, at ACCEPT_GPU_MEM_UTIL=0.25 (0.85 hung the GPU driver and rebooted the node, 2026-10-19). Passes only if
 #   both NemotronH stand-ins generate and no shared object was compiled into the workspace.
-# flashinfer: tests/attention/test_xqa_batch_decode.py::test_xqa_batch_decode, only the ids for the shapes in tuned/repo.env (q bf16,
+# flashinfer: tests/attention/test_xqa_batch_decode.py::test_xqa_batch_decode, only the cases (tuned/tests/xqa_select.py) for the shapes in tuned/repo.env (q bf16,
 #   kv bf16 or fp8, o bf16, pages 16/32/64, head group 8/16, head_dim 128), in this repo's build venv; and all of
 #   tests/mamba/test_selective_state_update_stp.py in the vllm venv (it needs triton). JIT is allowed here: these tests exercise many
 #   shapes beyond the cache, so they check the kernels, not the cache; the shared objects compiled during the run are listed.
@@ -69,16 +69,9 @@ flashinfer)
     install_wheels "${FI_PY}"; install_wheels "${VLLM_PY}"
     "${FI_PY}" -m pip install --quiet pytest || exit 1
     WS1="${WORK}/ws-xqa"; WS2="${WORK}/ws-mamba"; mkdir -p "${WS1}" "${WS2}"
-    # Collect the ids, keep the shapes this release ships.
-    run_pytest "${FI_PY}" "${WS1}" --collect-only "${REPODIR}/tests/attention/test_xqa_batch_decode.py::test_xqa_batch_decode" \
-        | grep '^tests/' | "${FI_PY}" -I -c '
-import re, sys
-pat = re.compile(r"-bf16-(bf16|fp8)-bf16--?\d+-\d+-\d+-(16|32|64)-\d+-(8|16)-128\]$")
-for line in sys.stdin:
-    line = line.strip()
-    if pat.search(line):
-        print(sys.argv[1] + "/" + line)
-' "${REPODIR}" > "${WORK}/ids.txt"
+    # Collect the ids, keep the shapes this release ships (by parameter value: upstream's ids are case-<n> since 0.7.6).
+    (cd "${WORK}" && env FLASHINFER_WORKSPACE_BASE="${WS1}" "${FI_PY}" -I "${REPODIR}/tuned/tests/xqa_select.py" "${REPODIR}") \
+        | sed -n 's/^SELECT //p' > "${WORK}/ids.txt"
     echo "selected $(wc -l < "${WORK}/ids.txt") xqa batch decode tests"
     [[ -s "${WORK}/ids.txt" ]] || { echo "ERROR: no test ids selected." >&2; exit 1; }
     FAILS=0
