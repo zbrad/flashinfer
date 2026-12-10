@@ -55,8 +55,13 @@ install_wheels() {
 case "${WHICH}" in
 acceptance)
     install_wheels "${VLLM_PY}"
-    WS="${WORK}/ws"; mkdir -p "${WS}"
+    WS="${WORK}/ws"; mkdir -p "${WS}" "${WORK}/triton"
+    # Stock Triton with a cache in WORK, as vllm's own smoke_test.sh does: this checks FlashInfer's installed kernels, and
+    # a vllm wheel with TunedFlags.TRITON_CACHE_ONLY records its Triton cache at its recipes' serve arguments only
+    # (--max-model-len 8192), so the acceptance test's max_model_len=512 is blocked there whatever FlashInfer is
+    # installed (vllm 0.34.1.dev241, 2026-12-10). TRITON_CACHE_MANAGER and TRITON_CACHE_DIR set here win over its defaults.
     (cd "${VLLM_REPO}" && env FLASHINFER_DISABLE_JIT=1 FLASHINFER_WORKSPACE_BASE="${WS}" ACCEPT_GPU_MEM_UTIL="${ACCEPT_GPU_MEM_UTIL:-0.25}" \
+        TRITON_CACHE_MANAGER=triton.runtime.cache:FileCacheManager TRITON_CACHE_DIR="${WORK}/triton" \
         TUNED_PYTHON="${VLLM_PY}" bash tuned/gb10_acceptance_test.sh) 2>&1 | tee "${WORK}/acceptance.log"
     rc=${PIPESTATUS[0]}
     n="$(COMPILED "${WS}" | wc -l)"
