@@ -255,7 +255,7 @@ gpu_tuned_load_toolkit() {
         for f in "${data_dir}"/toolkits/*.env; do
             [[ -f "${f}" ]] || continue
             id="$(basename "${f}" .env)"
-            [[ "${id}" == "${variant}-"* ]] && continue   # per-variant override file
+            [[ "${id}" == *-cu* ]] && continue   # a per-variant override file (any variant's), not a toolkit
             v="$(sed -n 's/^TOOLKIT_CUDA_VER="\(.*\)"$/\1/p' "${f}" | head -1)"
             ids+=("${id}")
             listing+=" ${id}(${v:-?})"
@@ -292,7 +292,7 @@ gpu_tuned_load_toolkit() {
     if [[ ! -f "${base}" ]]; then
         local f avail=""
         for f in "${data_dir}"/toolkits/*.env; do
-            [[ -f "${f}" ]] && avail+=" $(basename "${f}" .env)"
+            [[ -f "${f}" && "$(basename "${f}" .env)" != *-cu* ]] && avail+=" $(basename "${f}" .env)"
         done
         echo "ERROR: gpu_tuned_load_toolkit: no toolkit file ${base}" >&2
         echo "       available toolkits:${avail:- (none)}" >&2
@@ -1278,7 +1278,8 @@ gpu_tuned_check_wheel_label() {
 }
 
 # gpu_tuned_check_release_tag <tag> -- refuses (returns 1) unless the release tag carries the
-# date label (docs/ARCHITECTURE.md E2/E3): a native tag v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda>, or a
+# date label (docs/ARCHITECTURE.md E2/E3): a native tag v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-cu<cuda>
+# (or the older v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda>), or a
 # wheel tag whose version ends .cu<cuda>.<YYYYMMDD>[.<seq>]. It is gpu_tuned_date_label's own
 # grammar, so what is accepted here is what the sequence allocator sees as taken. A commit count,
 # an upstream version or a sha never names a release. GPU_TUNED_ALLOW_COUNTER_LABEL=1 also accepts a
@@ -1288,10 +1289,10 @@ gpu_tuned_check_release_tag() {
     local tag="${1:-}"
     if [[ -n "$(gpu_tuned_date_label "${tag}")" ]]; then return 0; fi
     if [[ "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" == 1 ]]; then
-        echo "WARNING: gpu_tuned_check_release_tag: '${tag}' carries no date label (GPU_TUNED_ALLOW_COUNTER_LABEL=1); migrate this repo to v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda> (native) or <variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (wheel)." >&2
+        echo "WARNING: gpu_tuned_check_release_tag: '${tag}' carries no date label (GPU_TUNED_ALLOW_COUNTER_LABEL=1); migrate this repo to v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-cu<cuda> (native) or <variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (wheel)." >&2
         return 0
     fi
-    echo "ERROR: gpu_tuned_check_release_tag: release tag '${tag}' carries no date label. Native tags are v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda> (gpu_tuned_native_tag); wheel tags end <variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (docs/ARCHITECTURE.md E2)." >&2
+    echo "ERROR: gpu_tuned_check_release_tag: release tag '${tag}' carries no date label. Native tags are v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-cu<cuda> or the older v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda> (gpu_tuned_native_tag); wheel tags end <variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (docs/ARCHITECTURE.md E2)." >&2
     return 1
 }
 
@@ -1323,33 +1324,44 @@ gpu_tuned_verify_resolves_in() {
     return "${rc}"
 }
 
-# gpu_tuned_newest_release_tag <variant> <cuda-tag> -- reads release tags on stdin (one per line, newest
-# first, as `gh release list` prints them) and prints the newest native tag for that variant and
-# toolkit: the highest v0.<YYYYMMDD>.<seq>-<variant>-<cuda-tag>, ranked by date then sequence as numbers
-# (.10 above .2), never by list order. A tag in an older form (v<ver>-<variant>-<cuda>[-g<sha>]) is never
-# preferred over a date-label one; with no date-label tag it falls back to the first older-form tag, with
-# a NOTE on stderr, so a consumer keeps working until a date-label release exists (ARCHITECTURE.md E7).
-# Prints nothing and returns 1 if no tag matches at all.
+# gpu_tuned_newest_release_tag <variant> <cuda-tag> [release|dev] -- reads release tags on stdin (one per line, in
+# any order) and prints the newest native tag for that variant and toolkit (gpu_tuned_native_tag_fields: the SemVer
+# form and both older dated forms). With "release" (the default) only release-channel tags count, and the two older
+# forms count as release; with "dev" both channels do. Ranked by SemVer precedence, each part compared as a number
+# (1.10.0 above 1.9.0; a release above the dev builds of the same version; dev builds by upstream build number), then
+# by date, then sequence (.10 above .2), never by list order. A tag in a pre-date form (v<ver>-<variant>-<cuda>[-g<sha>])
+# is never preferred over a dated one; with no dated tag it falls back to the first such tag, with a NOTE on stderr,
+# so a consumer keeps working until a dated release exists (ARCHITECTURE.md E7). Prints nothing and returns 1 if no
+# tag matches at all.
 gpu_tuned_newest_release_tag() {
-    local variant="${1:-}" cuda="${2:-}" t label key best="" bestkey="" legacy=""
+    local variant="${1:-}" cuda="${2:-}" channel="${3:-release}" t f key vkey part best="" bestkey="" legacy="" dated=""
+    local ver chan build date seq tvariant tcuda
+    local -a vparts
     local tags=()
-    if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${cuda}" =~ ^cu[0-9]+$ ]]; then
-        echo "ERROR: gpu_tuned_newest_release_tag: need <variant> <cuNNN>, got '${variant}' '${cuda}'." >&2
+    if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${cuda}" =~ ^cu[0-9]+$ ]] || [[ ! "${channel}" =~ ^(release|dev)$ ]]; then
+        echo "ERROR: gpu_tuned_newest_release_tag: need <variant> <cuNNN> [release|dev], got '${variant}' '${cuda}' '${channel}'." >&2
         return 1
     fi
     while IFS= read -r t; do tags+=("${t}"); done
     for t in "${tags[@]}"; do
-        if [[ "${t}" == "v0."*"-${variant}-${cuda}" ]]; then
-            label="$(gpu_tuned_date_label "${t}")"
-            [[ -n "${label}" ]] || continue
-            key="$(printf '%s %012d' "${label%%.*}" "$(gpu_tuned_label_seq "${label}")")"
+        if f="$(gpu_tuned_native_tag_fields "${t}")"; then
+            read -r ver chan build date seq tvariant tcuda <<< "${f}"
+            [[ "${tvariant}" == "${variant}" && "${tcuda}" == "${cuda}" ]] || continue
+            dated=1
+            [[ "${channel}" == dev || "${chan}" == release ]] || continue
+            IFS=. read -r -a vparts <<< "${ver}"
+            vkey=""
+            for part in "${vparts[@]}" 0 0 0 0; do vkey+="$(printf '%012d' "${part}")"; done
+            # A release outranks every dev build of the same version core: rank 1 with build 0 vs rank 0.
+            if [[ "${chan}" == release ]]; then build=0; part=1; else part=0; fi
+            key="$(printf '%s %d %012d %s %012d' "${vkey:0:48}" "${part}" "${build}" "${date}" "${seq}")"
             if [[ -z "${bestkey}" || "${key}" > "${bestkey}" ]]; then best="${t}"; bestkey="${key}"; fi
         elif [[ -z "${legacy}" && "${t}" =~ ^v[0-9].*-${variant}-${cuda}(-g[0-9a-f]+)?$ ]]; then
             legacy="${t}"
         fi
     done
     if [[ -n "${best}" ]]; then printf '%s\n' "${best}"; return 0; fi
-    if [[ -n "${legacy}" ]]; then
+    if [[ -n "${legacy}" && -z "${dated}" ]]; then
         echo "NOTE: no date-label ${variant}-${cuda} release exists; using the older-form tag ${legacy}." >&2
         printf '%s\n' "${legacy}"; return 0
     fi
@@ -1508,6 +1520,79 @@ PY
     echo "OK: ${fn}: ${base} installs and loads cleanly (${imp} ${modver}${cap:+, device ${cap}, cuda ${cuda_ver}})"
 }
 
+# gpu_tuned_check_mapped_libs <python> <strict|allow-identical> <venv-only-prefixes> <setup-code>
+# -- prove that a process using the installed packages maps each shared library from one file, and the tuned ones
+# from the venv. In a fresh `<python> -I -W ignore` process, run from an empty directory with PYTHONPATH unset, it
+# runs <setup-code> (the caller's imports and a CUDA call, e.g. "import torch; torch.zeros(1, device=\"cuda\")"),
+# then reads the process's memory maps and refuses:
+#   1. a library name mapped from two different files. strict: any two files fail. allow-identical: byte-identical
+#      copies pass (the pip nvidia-cuda-runtime wheel and the toolkit can ship the same libcudart), and Python
+#      extension modules (names with ".cpython-") are not compared, since packages may share a file name. In both
+#      modes one WSL2 driver pair counts as one library: the /usr/lib/wsl/lib/ loader stub plus the
+#      /usr/lib/wsl/drivers/<inf dir>/ library it loads, with exactly one libdxcore mapped, from /usr/lib/wsl/lib/.
+#      (On WSL2, LD_DEBUG=files shows /usr/lib/wsl/lib/libcuda.so.1 loading libdxcore.so and then the driver-store
+#      libcuda.so.1.1 by full path.)
+#   2. a library whose name starts with one of <venv-only-prefixes> (comma-separated, e.g. "libtorch,libc10")
+#      mapped from outside the interpreter's sys.prefix.
+# Prints one verdict line, "clean", "clean (byte-identical copies of: a, b)" or the problems, and returns 0 only
+# for a clean verdict (2 for a usage error). If the probe itself fails, its last lines are printed instead.
+# GPU_TUNED_MAPS_FILE=<file> reads that file instead of the process's /proc/self/maps (for the tests).
+gpu_tuned_check_mapped_libs() {
+    local py="${1:-}" mode="${2:-}" prefixes="${3:-}" setup="${4:-}" fn="gpu_tuned_check_mapped_libs" work out verdict prc=0
+    if [[ -z "${py}" || -z "${setup}" ]]; then
+        echo "ERROR: ${fn}: usage: ${fn} <python> <strict|allow-identical> <venv-only-prefixes> <setup-code>" >&2
+        return 2
+    fi
+    case "${mode}" in
+        strict|allow-identical) ;;
+        *) echo "ERROR: ${fn}: the mode must be strict or allow-identical, not '${mode}'." >&2; return 2 ;;
+    esac
+    work="$(mktemp -d)"
+    out="$(cd "${work}" && env -u PYTHONPATH "${py}" -I -W ignore -c '
+import collections, hashlib, os, sys
+mode, setup = sys.argv[1], sys.argv[3]
+prefixes = tuple(p for p in sys.argv[2].split(",") if p)
+exec(setup, {})
+by = collections.defaultdict(set)
+for line in open(os.environ.get("GPU_TUNED_MAPS_FILE") or "/proc/self/maps"):
+    fields = line.split()
+    p = fields[-1] if fields else ""
+    if ".so" in p and p.startswith("/"):
+        by[os.path.basename(p).split(".so")[0]].add(os.path.realpath(p))
+def digest(path):
+    # An unreadable file cannot be shown identical to anything: its own path stands in, so it never matches.
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return "unreadable:" + path
+def wsl_pair(v):
+    dx = by.get("libdxcore", set())
+    return (len(v) == 2 and sum(x.startswith("/usr/lib/wsl/lib/") for x in v) == 1
+            and sum(x.startswith("/usr/lib/wsl/drivers/") for x in v) == 1
+            and len(dx) == 1 and next(iter(dx)).startswith("/usr/lib/wsl/lib/"))
+def tolerated(k, v):
+    if wsl_pair(v):
+        return True
+    return mode == "allow-identical" and (".cpython-" in k or len({digest(x) for x in v}) == 1)
+bad = [f"{k}: {sorted(v)}" for k, v in sorted(by.items()) if len(v) > 1 and not tolerated(k, v)]
+if prefixes:
+    bad += [f"{k} from {sorted(v)}" for k, v in sorted(by.items())
+            if k.startswith(prefixes) and not all(x.startswith(sys.prefix) for x in v)]
+same = sorted(k for k, v in by.items() if mode == "allow-identical" and len(v) > 1 and ".cpython-" not in k
+              and not wsl_pair(v) and len({digest(x) for x in v}) == 1)
+print("; ".join(bad) if bad else "clean" + (" (byte-identical copies of: " + ", ".join(same) + ")" if same else ""))
+' "${mode}" "${prefixes}" "${setup}" 2>&1)" || prc=$?
+    rmdir "${work}" 2>/dev/null || true
+    verdict="$(printf '%s\n' "${out}" | tail -1)"
+    if [[ "${prc}" -eq 0 && "${verdict}" == clean* ]]; then
+        echo "${verdict}"
+        return 0
+    fi
+    printf '%s\n' "${out}" | tail -5
+    return 1
+}
+
 # gpu_tuned_require_pushed [repo-dir] -- fail unless HEAD is contained in a branch on origin (fetched first). A GitHub
 # release tags a commit on the remote: with an unpushed HEAD, `gh release create --target <branch>` silently tags the
 # remote branch's OLD tip, so the tag and the uploaded artifact name different sources (found 2026-10-18: a cu133
@@ -1539,6 +1624,10 @@ gpu_tuned_require_pushed() {
 # nothing attached is always a caller mistake in this fleet (forgot to
 # build/package first), not a legitimate case.
 #
+# GPU_TUNED_PRERELEASE=1 publishes it as a GitHub pre-release (`--prerelease`),
+# which GitHub never marks Latest: the dev channel (a build of upstream's main,
+# not of an upstream release tag). Unset or anything else: a normal release.
+#
 # Refuses to publish from a dirty tree (gpu_tuned_require_clean_tree), run
 # against the current directory's checkout, before anything reaches `gh`.
 #
@@ -1566,15 +1655,21 @@ gpu_tuned_publish_release() {
     if [[ "${notes}" == @* ]]; then
         notes_args=(--notes-file "${notes#@}")
     fi
+    local pre_args=() kind="published"
+    if [[ "${GPU_TUNED_PRERELEASE:-}" == 1 ]]; then
+        pre_args=(--prerelease)
+        kind="published pre-release"
+    fi
     if ! gh release create "${tag}" \
         --repo "${repo}" \
         --title "${title}" \
         --target "${GPU_TUNED_RELEASE_TARGET:-$(git rev-parse HEAD)}" \
+        "${pre_args[@]}" \
         "${notes_args[@]}" \
         "$@"; then
         return 1
     fi
-    echo "OK: published ${repo}@${tag} -- https://github.com/${repo}/releases/tag/${tag}"
+    echo "OK: ${kind} ${repo}@${tag} -- https://github.com/${repo}/releases/tag/${tag}"
 }
 
 # --- release vs publish (docs/ARCHITECTURE.md B3, I3, I5) -------------------------------------------
@@ -1653,7 +1748,8 @@ gpu_tuned_release_marker_clear() {
 
 # gpu_tuned_release_ready <marker> <owner/repo> <tag> <title> <notes-file> <asset-spec ...> -- after every gate passed,
 # record what publish.sh may publish: the repo, tag, title, HEAD, the notes file and each asset (path#label) with the
-# sha256 of each. Does not publish. Asset paths and the notes file are stored absolute.
+# sha256 of each. Does not publish. Asset paths and the notes file are stored absolute. GPU_TUNED_PRERELEASE=1 records
+# prerelease=1, so publish.sh publishes a pre-release (gpu_tuned_publish_release) whatever its own environment says.
 gpu_tuned_release_ready() {
     local marker="${1:?marker}" repo="${2:?repo}" tag="${3:?tag}" title="${4:?title}" notes="${5:?notes}"
     shift 5
@@ -1668,6 +1764,7 @@ gpu_tuned_release_ready() {
         echo "head=$(git rev-parse HEAD)"
         echo "notes=$(realpath "${notes}")"
         echo "notes_sha256=$(sha256sum "${notes}" | awk '{print $1}')"
+        [[ "${GPU_TUNED_PRERELEASE:-}" == 1 ]] && echo "prerelease=1"
         for spec in "$@"; do
             path="${spec%%#*}"
             [[ -f "${path}" ]] || { echo "ERROR: gpu_tuned_release_ready: asset ${path} not found." >&2; rm -f -- "${tmp}"; return 1; }
@@ -1683,14 +1780,14 @@ gpu_tuned_release_ready() {
 # every asset are exactly what release.sh's gates saw; then gpu_tuned_publish_release (clean tree, pushed, tag shape);
 # then the marker is renamed <marker>.published so the same gates cannot publish twice. Run it from the repo root.
 gpu_tuned_publish_ready() {
-    local marker="${1:?marker}" line k v repo="" tag="" title="" head="" notes="" notes_sha=""
+    local marker="${1:?marker}" line k v repo="" tag="" title="" head="" notes="" notes_sha="" prerelease=""
     local -a assets=() shas=()
     [[ -f "${marker}" ]] || { echo "ERROR: no ready-marker at ${marker} -- run tuned/release.sh first; it must pass every gate." >&2; return 1; }
     while IFS= read -r line; do
         k="${line%%=*}"; v="${line#*=}"
         case "${k}" in
             repo) repo="${v}" ;; tag) tag="${v}" ;; title) title="${v}" ;; head) head="${v}" ;;
-            notes) notes="${v}" ;; notes_sha256) notes_sha="${v}" ;;
+            notes) notes="${v}" ;; notes_sha256) notes_sha="${v}" ;; prerelease) prerelease="${v}" ;;
             asset) assets+=("${v}") ;; asset_sha256) shas+=("${v}") ;;
         esac
     done < "${marker}"
@@ -1707,7 +1804,7 @@ gpu_tuned_publish_ready() {
             || { echo "ERROR: ${path} changed or vanished since release.sh passed; run tuned/release.sh again." >&2; return 1; }
     done
     echo "Publishing ${repo}@${tag} (${#assets[@]} assets, HEAD ${head:0:9})..."
-    gpu_tuned_publish_release "${repo}" "${tag}" "${title}" "@${notes}" "${assets[@]}" || return 1
+    GPU_TUNED_PRERELEASE="${prerelease}" gpu_tuned_publish_release "${repo}" "${tag}" "${title}" "@${notes}" "${assets[@]}" || return 1
     mv -f -- "${marker}" "${marker}.published"
 }
 
@@ -1939,6 +2036,10 @@ gpu_tuned_local_version_dated() {
     echo "${vlabel}.cu${cuda}.${date}.${seq}"
 }
 
+# The SemVer native tag (gpu_tuned_native_semver_tag). Groups: 1 X.Y.Z, 2-4 X Y Z, 5 "-dev.<n>", 6 n, 7 metadata,
+# 8 date, 9 seq, 10 variant, 12 cuda tag.
+_GPU_TUNED_SEMVER_TAG_RE='^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(-dev\.(0|[1-9][0-9]*))?\+(([1-9][0-9]{7})\.(0|[1-9][0-9]*)\.([a-z][a-z0-9]*(-[a-z0-9]+)*)\.(cu[0-9]+))$'
+
 # gpu_tuned_date_label <version-string> -- prints the "<YYYYMMDD>[.<seq>]" label
 # at the END of a date-form tuned version (e.g. "0.7.0+gb10.cu134.20261010.1" ->
 # "20261010.1"; ".0" and the older bare spelling both read as "20261010"), or nothing (still
@@ -1961,28 +2062,156 @@ gpu_tuned_date_label() {
         local seq="${BASH_REMATCH[2]}"   # saved first: gpu_tuned_valid_date's own regex overwrites BASH_REMATCH
         gpu_tuned_valid_date "${label}" || label=""
         [ -z "${label}" ] || [ "${seq}" = 0 ] || label="${label}.${seq}"
+    elif [[ "${v}" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,3}-([1-9][0-9]{7})\.(0|[1-9][0-9]*)-[a-z][a-z0-9]*(-[a-z0-9]+)*-cu[0-9]+$ ]]; then
+        # native release tag v<upstream-version>-<date>.<seq>-<variant>-cu<cuda> (2026-11-13)
+        label="${BASH_REMATCH[4]}"
+        local vseq="${BASH_REMATCH[5]}"   # saved first: gpu_tuned_valid_date's own regex overwrites BASH_REMATCH
+        gpu_tuned_valid_date "${label}" || label=""
+        [ -z "${label}" ] || [ "${vseq}" = 0 ] || label="${label}.${vseq}"
+    elif [[ "${v}" =~ ${_GPU_TUNED_SEMVER_TAG_RE} ]]; then
+        # native SemVer tag v<X.Y.Z>[-dev.<build>]+<date>.<seq>.<variant>.cu<cuda> (gpu_tuned_native_semver_tag)
+        label="${BASH_REMATCH[8]}"
+        local sseq="${BASH_REMATCH[9]}"   # saved first: gpu_tuned_valid_date's own regex overwrites BASH_REMATCH
+        gpu_tuned_valid_date "${label}" || label=""
+        [ -z "${label}" ] || [ "${sseq}" = 0 ] || label="${label}.${sseq}"
     fi
     [ -z "${label}" ] || printf '%s\n' "${label}"
     return 0
 }
 
-# gpu_tuned_native_tag <variant> <cuda-tag> <label> -- the release tag of a native (non-wheel)
-# build: v0.<YYYYMMDD>.<seq>-<variant>-<cuda-tag>, e.g. v0.20261011.0-gb10-cu134. <label> is
+# gpu_tuned_native_tag_version <tag> -- the upstream version a native release tag names:
+# "1.0.0" for v1.0.0-<date>.<seq>-<variant>-cu<cuda> and v1.0.0+<date>.<seq>.<variant>.cu<cuda>, "1.0.1" for the dev
+# tag v1.0.1-dev.<build>+... (the version core; gpu_tuned_native_tag_fields has the rest), "0" for the older
+# v0.<date>.<seq>-... form (which named no upstream version). Prints nothing (exit 0) for anything else.
+gpu_tuned_native_tag_version() {
+    local t="${1:-}"
+    [[ -n "$(gpu_tuned_date_label "${t}")" ]] || return 0
+    if [[ "${t}" =~ ${_GPU_TUNED_SEMVER_TAG_RE} ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; return 0; fi
+    if [[ "${t}" =~ ^v0\.[1-9][0-9]{7}\. ]]; then printf '0\n'; return 0; fi
+    if [[ "${t}" =~ ^v([0-9.]+)-[1-9][0-9]{7}\. ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; fi
+    return 0
+}
+
+# gpu_tuned_native_tag <variant> <cuda-tag> <label> [<upstream-version>] -- the release tag of a native
+# (non-wheel) build. With <upstream-version> (user decision 2026-11-13, docs/VERSIONING.md):
+# v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-<cuda-tag>, e.g. v1.0.0-20261114.0-gb10-cu134, where the
+# version is the upstream release the source is based on (1-4 dot-separated canonical integers). Without
+# it, the older form v0.<YYYYMMDD>.<seq>-<variant>-<cuda-tag>, e.g. v0.20261011.0-gb10-cu134, for repos not
+# yet migrated; the 0 there names no version and ranks below any real one. <label> is
 # "<YYYYMMDD>[.<seq>]" from gpu_tuned_allocate_date_label; the sequence is always written here
 # (0 for a bare date), as a wheel version does too (user decision 2026-10-16). gpu_tuned_date_label reads the tag back.
 # A hyphenated variant stays hyphenated here -- v0.20261105.0-rtx50-win-cu134 -- because "-" is only a field
 # separator in a tag and the reader anchors on the trailing "-cu<digits>". Unlike a wheel label, which is dotted.
 gpu_tuned_native_tag() {
-    local variant="${1:-}" cuda_tag="${2:-}" label="${3:-}" date seq
+    local variant="${1:-}" cuda_tag="${2:-}" label="${3:-}" version="${4:-}" date seq
     date="${label%%.*}"
     seq="$(gpu_tuned_label_seq "${label}")"
     if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${cuda_tag}" =~ ^cu[0-9]+$ ]] \
         || ! gpu_tuned_valid_date "${date}" || [[ ! "${seq}" =~ ^(0|[1-9][0-9]*)$ ]] \
         || [[ "${label}" != "${date}" && ( "${seq}" = 0 || "${label}" != "${date}.${seq}" ) ]]; then
-        echo "ERROR: gpu_tuned_native_tag: need <variant> <cuNNN> <YYYYMMDD[.seq]>, got '${variant}' '${cuda_tag}' '${label}'." >&2
+        echo "ERROR: gpu_tuned_native_tag: need <variant> <cuNNN> <YYYYMMDD[.seq]> [<upstream-version>], got '${variant}' '${cuda_tag}' '${label}' '${version}'." >&2
         return 1
     fi
-    printf 'v0.%s.%s-%s-%s\n' "${date}" "${seq}" "${variant}" "${cuda_tag}"
+    if [[ -z "${version}" ]]; then
+        printf 'v0.%s.%s-%s-%s\n' "${date}" "${seq}" "${variant}" "${cuda_tag}"
+        return 0
+    fi
+    if [[ ! "${version}" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,3}$ || "${version}" == 0 ]]; then
+        echo "ERROR: gpu_tuned_native_tag: upstream version '${version}' must be 1-4 dot-separated canonical integers (e.g. 1.0.0), and not 0 alone." >&2
+        return 1
+    fi
+    printf 'v%s-%s.%s-%s-%s\n' "${version}" "${date}" "${seq}" "${variant}" "${cuda_tag}"
+}
+
+# gpu_tuned_native_tag_fields <tag> -- one parser for every dated native tag form. Prints one line,
+# "<version> <channel> <dev-build> <date> <seq> <variant> <cuda-tag>", and exit 0; prints nothing and returns 1 for
+# anything else. <channel> is release or dev; <dev-build> is the upstream build number of a dev tag, "-" otherwise.
+#   v1.0.1-dev.12431+20261116.0.gb10.cu134  -> 1.0.1 dev 12431 20261116 0 gb10 cu134   (SemVer, 2026-11-16)
+#   v1.0.0+20261116.2.rtx50-win.cu134       -> 1.0.0 release - 20261116 2 rtx50-win cu134
+#   v1.0.0-20261115.1-gb10-cu134            -> 1.0.0 release - 20261115 1 gb10 cu134    (2026-11-13 form)
+#   v0.20261011.0-gb10-cu134                -> 0 release - 20261011 0 gb10 cu134        (older form, version 0)
+# The two older forms predate channels and read as release builds. An impossible date reads as no tag.
+gpu_tuned_native_tag_fields() {
+    local t="${1:-}" ver chan="release" build="-" date seq variant cuda
+    if [[ "${t}" =~ ${_GPU_TUNED_SEMVER_TAG_RE} ]]; then
+        ver="${BASH_REMATCH[1]}"; date="${BASH_REMATCH[8]}"; seq="${BASH_REMATCH[9]}"
+        variant="${BASH_REMATCH[10]}"; cuda="${BASH_REMATCH[12]}"
+        if [[ -n "${BASH_REMATCH[5]}" ]]; then chan="dev"; build="${BASH_REMATCH[6]}"; fi
+    elif [[ "${t}" =~ ^v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)-([a-z][a-z0-9]*(-[a-z0-9]+)*)-(cu[0-9]+)$ ]]; then
+        ver=0; date="${BASH_REMATCH[1]}"; seq="${BASH_REMATCH[2]}"; variant="${BASH_REMATCH[3]}"; cuda="${BASH_REMATCH[5]}"
+    elif [[ "${t}" =~ ^v((0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,3})-([1-9][0-9]{7})\.(0|[1-9][0-9]*)-([a-z][a-z0-9]*(-[a-z0-9]+)*)-(cu[0-9]+)$ ]]; then
+        ver="${BASH_REMATCH[1]}"; date="${BASH_REMATCH[5]}"; seq="${BASH_REMATCH[6]}"
+        variant="${BASH_REMATCH[7]}"; cuda="${BASH_REMATCH[9]}"
+    else
+        return 1
+    fi
+    gpu_tuned_valid_date "${date}" || return 1
+    printf '%s %s %s %s %s %s %s\n' "${ver}" "${chan}" "${build}" "${date}" "${seq}" "${variant}" "${cuda}"
+}
+
+# gpu_tuned_native_semver_tag <variant> <cuda-tag> <label> <X.Y.Z> [<dev-build>] -- the SemVer release tag of a
+# native build (design 2026-11-16, docs/VERSIONING.md "Channels"). Without <dev-build>, a release-channel build of
+# upstream release X.Y.Z: v1.0.0+20261116.0.gb10.cu134. With it, a dev-channel build of upstream's main:
+# v1.0.1-dev.12431+20261116.0.gb10.cu134, where X.Y.Z is the next version and <dev-build> the upstream build number
+# (gpu_tuned_upstream_channel prints both). Everything after "+" is build metadata, which SemVer ignores for
+# precedence, so 1.0.0+... < 1.0.1-dev.12431+... < 1.0.1-dev.12500+... < 1.0.1+... . <label> is from
+# gpu_tuned_allocate_date_label; the sequence is always written. The variant may be hyphenated (rtx50-win).
+gpu_tuned_native_semver_tag() {
+    local variant="${1:-}" cuda_tag="${2:-}" label="${3:-}" version="${4:-}" build="${5:-}" date seq
+    date="${label%%.*}"
+    seq="$(gpu_tuned_label_seq "${label}")"
+    if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${cuda_tag}" =~ ^cu[0-9]+$ ]] \
+        || ! gpu_tuned_valid_date "${date}" || [[ ! "${seq}" =~ ^(0|[1-9][0-9]*)$ ]] \
+        || [[ "${label}" != "${date}" && ( "${seq}" = 0 || "${label}" != "${date}.${seq}" ) ]] \
+        || [[ ! "${version}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+        || [[ -n "${build}" && ! "${build}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "ERROR: gpu_tuned_native_semver_tag: need <variant> <cuNNN> <YYYYMMDD[.seq]> <X.Y.Z> [<dev-build>], got '${variant}' '${cuda_tag}' '${label}' '${version}' '${build}'." >&2
+        return 1
+    fi
+    printf 'v%s%s+%s.%s.%s.%s\n' "${version}" "${build:+-dev.${build}}" "${date}" "${seq}" "${variant}" "${cuda_tag}"
+}
+
+# gpu_tuned_upstream_channel <dir> <upstream-ref> [<declared-version>] -- which channel a build of <dir>'s HEAD
+# belongs to, from the source alone (design 2026-11-16). Prints one line:
+#   "release <X.Y.Z> <build> <base> <last-release-tag>"   HEAD's upstream base is the commit of upstream tag vX.Y.Z
+#   "dev <next X.Y.Z> <build> <base> <last-release-tag>"  anything after it
+# <base> is `git merge-base HEAD <upstream-ref>`; <build> is `git rev-list --count <base>` (upstream's own b<N>
+# number: our fork's commits are not counted); the last release is the highest upstream tag that is exactly
+# v<X>.<Y>.<Z> and an ancestor of <base>. Our own tags always carry a suffix, so they never match. <next> is the last
+# release with the patch number plus one, or <declared-version> (what upstream's source names, e.g. CMakeLists.txt)
+# when that is higher. Fails closed (rc 1, nothing on stdout): a shallow clone (the count would be wrong), an
+# unreadable <upstream-ref>, or no release tag (fetch them: git fetch <upstream> --tags).
+gpu_tuned_upstream_channel() {
+    local dir="${1:-}" ref="${2:-}" declared="${3:-}" fn="gpu_tuned_upstream_channel" base build last last_commit x y z next
+    if [[ -z "${dir}" || -z "${ref}" ]]; then
+        echo "ERROR: ${fn}: usage: ${fn} <dir> <upstream-ref> [<declared-version>]" >&2; return 1
+    fi
+    if [[ "$(git -C "${dir}" rev-parse --is-shallow-repository 2>/dev/null)" != false ]]; then
+        echo "ERROR: ${fn}: ${dir} is not a full git clone (shallow or not a repository); the upstream build number would be wrong." >&2; return 1
+    fi
+    git -C "${dir}" rev-parse -q --verify "${ref}^{commit}" >/dev/null \
+        || { echo "ERROR: ${fn}: cannot read upstream ref '${ref}' in ${dir}; fetch it first." >&2; return 1; }
+    base="$(git -C "${dir}" merge-base HEAD "${ref}")" \
+        || { echo "ERROR: ${fn}: HEAD shares no history with ${ref}." >&2; return 1; }
+    build="$(git -C "${dir}" rev-list --count "${base}")" || return 1
+    last="$(git -C "${dir}" tag --list 'v*' --merged "${base}" \
+        | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -1 || true)"
+    if [[ -z "${last}" ]]; then
+        echo "ERROR: ${fn}: no upstream release tag v<X>.<Y>.<Z> is an ancestor of the upstream base ${base:0:9}; fetch upstream's tags (git fetch <upstream> --tags)." >&2; return 1
+    fi
+    last_commit="$(git -C "${dir}" rev-parse "${last}^{commit}")" || return 1
+    if [[ "${last_commit}" == "${base}" ]]; then
+        printf 'release %s %s %s %s\n' "${last#v}" "${build}" "${base}" "${last}"; return 0
+    fi
+    IFS=. read -r x y z <<< "${last#v}"
+    next="${x}.${y}.$((z + 1))"
+    if [[ -n "${declared}" ]]; then
+        if [[ ! "${declared}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "ERROR: ${fn}: declared version '${declared}' is not X.Y.Z." >&2; return 1
+        fi
+        [[ "$(printf '%s\n%s\n' "${next}" "${declared}" | sort -V | tail -1)" == "${declared}" ]] && next="${declared}"
+    fi
+    printf 'dev %s %s %s %s\n' "${next}" "${build}" "${base}" "${last}"
 }
 
 # gpu_tuned_nvcc_compact [cuda-home] -- the CUDA release that <cuda-home>/bin/nvcc reports,
@@ -2221,8 +2450,11 @@ gpu_tuned_so_has_device_code() {
     co="${CUDA_HOME:+${CUDA_HOME}/bin/}cuobjdump"
     command -v "${co}" >/dev/null 2>&1 || { echo "ERROR: gpu_tuned_so_has_device_code: cuobjdump not found (set CUDA_HOME); cannot classify ${f}." >&2; return 2; }
     out="$({ "${co}" --list-elf "${f}"; "${co}" --list-ptx "${f}"; } 2>&1 || true)"
-    if printf '%s\n' "${out}" | grep -qE '^(ELF|PTX) file +[0-9]+:'; then return 0; fi
-    if printf '%s\n' "${out}" | grep -q 'does not contain device code'; then return 1; fi
+    # Here-strings, not printf | grep -q: grep -q exits at the first match, and under pipefail the printf that is
+    # still writing a long listing takes SIGPIPE (141), which read as "not classified" (hit 2026-11-15 on a
+    # 376-line libggml-cuda listing, about 1 run in 10).
+    if grep -qE '^(ELF|PTX) file +[0-9]+:' <<< "${out}"; then return 0; fi
+    if grep -q 'does not contain device code' <<< "${out}"; then return 1; fi
     echo "ERROR: gpu_tuned_so_has_device_code: cuobjdump could not classify ${f}: $(printf '%s' "${out}" | head -1)" >&2
     return 2
 }
@@ -2992,12 +3224,93 @@ PY
             [[ -s "${work}/reqs.txt" ]] || { echo "ERROR: the wheel resolved to no dependencies; the audit has nothing to check." >&2; rc=1; }
         fi
         if [[ ${rc} -eq 0 && ! -e "${work}/report.json.nodeps" ]]; then
-            "${work}/venv/bin/pip-audit" --no-deps --disable-pip -r "${work}/reqs.txt" --format json \
-                > "${work}/audit.json" 2> "${work}/audit.err" || true
-            [[ -s "${work}/audit.json" ]] || { sed 's/^/  /' "${work}/audit.err" >&2; echo "ERROR: pip-audit produced no result." >&2; rc=1; }
+            _gpu_tuned_pip_audit_verdict "${work}" "${GPU_TUNED_AUDIT_ALLOW_FILE:-${here}/audit_allow.txt}" || rc=1
         fi
-        if [[ ${rc} -eq 0 && ! -e "${work}/report.json.nodeps" ]]; then
-            python3 -I - "${work}/audit.json" "${GPU_TUNED_AUDIT_ALLOW_FILE:-${here}/audit_allow.txt}" <<'PY' || rc=1
+    } 2>&1 | tee "${log}"
+    # The block above runs in the pipeline's subshell, so its rc is lost; the RESULT line is the verdict.
+    grep -q '^RESULT: no vulnerable package has a fix available$' "${log}" || rc=1
+    rm -rf "${work}"
+    return "${rc}"
+}
+
+# gpu_tuned_audit_venv <venv-dir> <log-file> -- audit the Python packages installed in a build or test venv (H14): the
+# venv's `pip freeze --all` (pip and setuptools included), checked by pip-audit with the same pin, allow-file and verdict
+# as gpu_tuned_audit_deps (H9). H9 covers what a shipped wheel pulls in; this covers what a build ran with. A package with
+# a local version (torch==2.11.0+cpu, our own +gb10 wheels) is audited as its public base version, with a note: the
+# advisories for that release apply to it, and pip-audit would otherwise skip it. A direct-URL or editable install cannot
+# be audited and is listed as "not audited", never dropped. A check that cannot run is a failure (H4). Same rc and log
+# contract as H9: rc 0 only when the log ends with "RESULT: no vulnerable package has a fix available".
+gpu_tuned_audit_venv() {
+    local venv="${1:?usage: gpu_tuned_audit_venv <venv-dir> <log-file>}" log="${2:?usage: gpu_tuned_audit_venv <venv-dir> <log-file>}"
+    local here work rc=0
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"  # tuned/, where the vendored common.sh sits
+    work="$(mktemp -d)"
+    {
+        echo "=== dependency audit: packages installed in ${venv} ==="
+        echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ); pip-audit ${GPU_TUNED_PIP_AUDIT_VERSION}"
+        [[ -x "${venv}/bin/python" ]] || { echo "ERROR: ${venv}/bin/python not found: not a venv." >&2; rc=1; }
+        if [[ ${rc} -eq 0 ]]; then
+            "${venv}/bin/python" -m pip freeze --all --disable-pip-version-check > "${work}/freeze.txt" 2> "${work}/freeze.err" \
+                || { sed 's/^/  /' "${work}/freeze.err" >&2; echo "ERROR: pip freeze failed in ${venv}." >&2; rc=1; }
+        fi
+        if [[ ${rc} -eq 0 ]]; then
+            python3 -I - "${work}/freeze.txt" > "${work}/reqs.txt" <<'PY' || rc=1
+import re, sys
+from urllib.parse import unquote
+n = 0
+for line in open(sys.argv[1]):
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    m = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^+\s]+)(\+\S+)?", line)
+    if not m:
+        # "name @ <url>": installed from a URL or file (our own tuned wheels). A wheel file name carries the version.
+        u = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]*) @ (\S+)", line)
+        fname = u and unquote(u.group(2).split("#", 1)[0].split("?", 1)[0].rsplit("/", 1)[-1])  # drop #sha256=..., ?query
+        w = u and re.fullmatch(r"[^/-]+-([^-+/]+)(\+[^-/]+)?-[^/]+\.whl", fname)
+        if not w:
+            sys.stderr.write(f"not audited (not a pinned release or a wheel file): {line}\n")
+            continue
+        name, ver = u.group(1), w.group(1)
+        sys.stderr.write(f"audited as {name}=={ver} (installed from {fname})\n")
+        sys.stdout.write(f"{name}=={ver}\n")
+        n += 1
+        continue
+    name, ver, local = m.groups()
+    if local:
+        sys.stderr.write(f"audited as {name}=={ver} (installed {name}=={ver}{local}, a local version)\n")
+    sys.stdout.write(f"{name}=={ver}\n")
+    n += 1
+if not n:
+    sys.stderr.write("ERROR: the venv lists no pinned packages; the audit has nothing to check.\n")
+    sys.exit(1)
+PY
+        fi
+        if [[ ${rc} -eq 0 ]]; then
+            python3 -m venv "${work}/venv" \
+                && "${work}/venv/bin/python" -m pip install --quiet --disable-pip-version-check "pip-audit==${GPU_TUNED_PIP_AUDIT_VERSION}" \
+                || { echo "ERROR: could not set up the audit venv (network?)." >&2; rc=1; }
+        fi
+        if [[ ${rc} -eq 0 ]]; then
+            _gpu_tuned_pip_audit_verdict "${work}" "${GPU_TUNED_AUDIT_ALLOW_FILE:-${here}/audit_allow.txt}" || rc=1
+        fi
+    } 2>&1 | tee "${log}"
+    # The block above runs in the pipeline's subshell, so its rc is lost; the RESULT line is the verdict.
+    grep -q '^RESULT: no vulnerable package has a fix available$' "${log}" || rc=1
+    rm -rf "${work}"
+    return "${rc}"
+}
+
+# _gpu_tuned_pip_audit_verdict <work-dir> <allow-file> -- run pip-audit (from <work-dir>/venv) on <work-dir>/reqs.txt
+# (name==version lines) and print the H9 report: "not audited" lines, "audited N packages", one ACCEPTED/VIOLATION/WARNING
+# line per advisory, and the RESULT verdict line. rc 0 only on "RESULT: no vulnerable package has a fix available".
+# Shared by gpu_tuned_audit_deps (H9) and gpu_tuned_audit_venv (H14).
+_gpu_tuned_pip_audit_verdict() {
+    local work="${1:?}" allow="${2:?}"
+    "${work}/venv/bin/pip-audit" --no-deps --disable-pip -r "${work}/reqs.txt" --format json \
+        > "${work}/audit.json" 2> "${work}/audit.err" || true
+    [[ -s "${work}/audit.json" ]] || { sed 's/^/  /' "${work}/audit.err" >&2; echo "ERROR: pip-audit produced no result." >&2; return 1; }
+    python3 -I - "${work}/audit.json" "${allow}" <<'PY'
 import json, sys
 audit_path, allow_path = sys.argv[1], sys.argv[2]
 allowed = {}
@@ -3038,12 +3351,6 @@ for dep in deps:
 sys.stdout.write("RESULT: " + ("FAILED" if failed else "no vulnerable package has a fix available") + "\n")
 sys.exit(1 if failed else 0)
 PY
-        fi
-    } 2>&1 | tee "${log}"
-    # The block above runs in the pipeline's subshell, so its rc is lost; the RESULT line is the verdict.
-    grep -q '^RESULT: no vulnerable package has a fix available$' "${log}" || rc=1
-    rm -rf "${work}"
-    return "${rc}"
 }
 
 # gpu_tuned_install_setuptools -- put the current setuptools release in the active build venv, last (C8). setuptools is a
@@ -3053,6 +3360,12 @@ PY
 # releases that fixed the advisories the dependency audit found: GHSA-xmj3-9gf7-h52w in 84.1.0, PYSEC-2026-3447 in 83.0.0).
 # Prints the version so the build log records it.
 GPU_TUNED_SETUPTOOLS_MIN="${GPU_TUNED_SETUPTOOLS_MIN:-84.2}"
+
+# GPU_TUNED_PYTEST_SPEC -- the one pytest limit for every tuned repo (user, 2026-11-08). pytest 9.2.0 (pytest-dev/pytest#14758)
+# breaks PyTorch's run_test.py collection, so whole test modules ran no tests and passed; the cap stays until
+# pytorch/pytorch#202406 is in our pytorch checkout. gpu_tuned_pip_install_requirements applies it as a constraint and
+# gpu_tuned_check_pytest verifies the installed pytest.
+GPU_TUNED_PYTEST_SPEC="${GPU_TUNED_PYTEST_SPEC:-pytest<9.2}"
 
 gpu_tuned_install_setuptools() {
     local have
@@ -3108,17 +3421,60 @@ gpu_tuned_freeze_requirements() {
 # gpu_tuned_pip_install_requirements <requirements-file> [pip-args...] -- `pip install -r` the file under its lock
 # (<file minus .txt>.lock, as a constraints file) when there is one, so the versions are the locked ones. No lock, or
 # GPU_TUNED_UNLOCKED=1 (to regenerate it), installs unconstrained and says so (H12).
+#
+# Either way it also passes GPU_TUNED_PYTEST_SPEC as a constraint: it caps pytest when the file asks for pytest and installs
+# nothing when it does not, so a requirements file may say a bare `pytest` and its lock records the version that resolved.
+# A lock whose pytest pin is outside the spec is refused before pip runs, with the way to regenerate it.
 gpu_tuned_pip_install_requirements() {
-    local req="${1:?usage: gpu_tuned_pip_install_requirements <requirements-file> [pip-args...]}" lock
+    local req="${1:?usage: gpu_tuned_pip_install_requirements <requirements-file> [pip-args...]}" lock pinned cons rc=0
     shift
     lock="${req%.txt}.lock"
+    cons="$(mktemp "${TMPDIR:-/tmp}/gpu-tuned-constraints.XXXXXX")" || return 1
+    printf '%s\n' "${GPU_TUNED_PYTEST_SPEC}" > "${cons}"
     if [[ -f "${lock}" && "${GPU_TUNED_UNLOCKED:-}" != "1" ]]; then
-        echo "installing ${req##*/} under ${lock##*/}"
-        python3 -m pip install -r "${req}" -c "${lock}" "$@"
+        pinned="$(sed -n 's/^[Pp]ytest==\([^[:space:]]*\).*/\1/p' "${lock}" | head -1)"
+        if [[ -n "${pinned}" ]] && ! gpu_tuned_spec_allows python3 "${GPU_TUNED_PYTEST_SPEC}" "${pinned}"; then
+            echo "ERROR: ${lock##*/} pins pytest==${pinned}, outside ${GPU_TUNED_PYTEST_SPEC} (GPU_TUNED_PYTEST_SPEC)." >&2
+            echo "  Regenerate the lock: build once with GPU_TUNED_UNLOCKED=1, run gpu_tuned_freeze_requirements, review the diff." >&2
+            rm -f "${cons}"
+            return 1
+        fi
+        echo "installing ${req##*/} under ${lock##*/} and ${GPU_TUNED_PYTEST_SPEC}"
+        python3 -m pip install -r "${req}" -c "${lock}" -c "${cons}" "$@" || rc=$?
     else
-        echo "installing ${req##*/} UNLOCKED (no ${lock##*/}, or GPU_TUNED_UNLOCKED=1)"
-        python3 -m pip install -r "${req}" "$@"
+        echo "installing ${req##*/} UNLOCKED (no ${lock##*/}, or GPU_TUNED_UNLOCKED=1), under ${GPU_TUNED_PYTEST_SPEC}"
+        python3 -m pip install -r "${req}" -c "${cons}" "$@" || rc=$?
     fi
+    rm -f "${cons}"
+    return "${rc}"
+}
+
+# gpu_tuned_spec_allows <python> <requirement-spec> <version> -- rc 0 when <version> satisfies <requirement-spec> (e.g.
+# "pytest<9.2" and 9.1.0), rc 1 when it does not, rc 2 when the spec cannot be read. Uses the packaging copy that pip
+# vendors, so it works in any venv that has pip and supports every specifier pip does; pre-releases count as versions.
+gpu_tuned_spec_allows() {
+    local py="${1:?usage: gpu_tuned_spec_allows <python> <requirement-spec> <version>}" spec="${2:?usage: gpu_tuned_spec_allows <python> <requirement-spec> <version>}" ver="${3:?usage: gpu_tuned_spec_allows <python> <requirement-spec> <version>}"
+    "${py}" -W ignore - "${spec}" "${ver}" <<'PY'
+import sys
+from pip._vendor.packaging.requirements import Requirement
+try:
+    req = Requirement(sys.argv[1])
+except Exception as exc:
+    print(f"ERROR: cannot read the requirement spec {sys.argv[1]!r}: {exc}", file=sys.stderr)
+    sys.exit(2)
+sys.exit(0 if req.specifier.contains(sys.argv[2], prereleases=True) else 1)
+PY
+}
+
+# gpu_tuned_check_pytest <python> -- the pytest that <python> imports satisfies GPU_TUNED_PYTEST_SPEC. Call it after the
+# test dependencies are installed and before any test runs; prints the version so the log records it. No pytest is an error.
+gpu_tuned_check_pytest() {
+    local py="${1:?usage: gpu_tuned_check_pytest <python>}" have
+    have="$("${py}" -c 'from importlib.metadata import version; print(version("pytest"))' 2>/dev/null)" \
+        || { echo "ERROR: ${py} has no pytest installed (wanted ${GPU_TUNED_PYTEST_SPEC})." >&2; return 1; }
+    gpu_tuned_spec_allows "${py}" "${GPU_TUNED_PYTEST_SPEC}" "${have}" \
+        || { echo "ERROR: ${py} has pytest ${have}, outside ${GPU_TUNED_PYTEST_SPEC} (GPU_TUNED_PYTEST_SPEC)." >&2; return 1; }
+    echo "pytest ${have} (${GPU_TUNED_PYTEST_SPEC})"
 }
 
 # gpu_tuned_setup_build_venv <venv-dir> <repo-root> -- the one way a build.sh gets its Python build venv (C9). It honours
