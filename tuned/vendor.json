@@ -1,24 +1,24 @@
 {
   "source": "zbrad/tuned-common",
   "tool": "tools/vendor.py",
-  "commit": "4073bf0847430baf11156f085ccc365a46e4a106",
+  "commit": "4aad48f9e487ba2fab193f5e2d48ecef074f1ea7",
   "last_run": {
-    "target": "4073bf0847430baf11156f085ccc365a46e4a106",
-    "base": "4af1bb6d1126de3d69facc03b8f948928fe95a36",
+    "target": "4aad48f9e487ba2fab193f5e2d48ecef074f1ea7",
+    "base": "4073bf0847430baf11156f085ccc365a46e4a106",
     "result": "ok",
     "message": "",
     "files": [
       {
         "dest": "tuned/common-data/constraints/rtx40-win.txt",
         "source": "constraints/rtx40-win.txt",
-        "outcome": "added",
+        "outcome": "unchanged",
         "sha256": "1b192fd8dea0341a9706492da6e8d306f1aa80a64002b3210443fac9a5d27c4d",
         "note": ""
       },
       {
         "dest": "tuned/common-data/constraints/rtx50-win.txt",
         "source": "constraints/rtx50-win.txt",
-        "outcome": "added",
+        "outcome": "unchanged",
         "sha256": "1938cef439b9444445f3f6565d61435a68401f8eaaafbbed026793b0f87c9a52",
         "note": ""
       },
@@ -39,14 +39,14 @@
       {
         "dest": "tuned/common-data/devices/rtx40-win.conf",
         "source": "devices/rtx40-win.conf",
-        "outcome": "added",
+        "outcome": "unchanged",
         "sha256": "8c5eb1f1a470f85970bf5a9baaac51fc4b8f10af8e4744dcf346f7ecdd3387bf",
         "note": ""
       },
       {
         "dest": "tuned/common-data/devices/rtx40.conf",
         "source": "devices/rtx40.conf",
-        "outcome": "updated",
+        "outcome": "unchanged",
         "sha256": "279a36f6f2882d1eb3c04f3c2bab3b193ce6ece2042dd2e02803c01a12914e0a",
         "note": ""
       },
@@ -67,7 +67,7 @@
       {
         "dest": "tuned/common-data/toolkits/cu133.env",
         "source": "toolkits/cu133.env",
-        "outcome": "updated",
+        "outcome": "unchanged",
         "sha256": "b37ab16a6721f727f7b9f7574040eeb45504ac9c4dba32351964223a4aeec605",
         "note": ""
       },
@@ -81,44 +81,23 @@
       {
         "dest": "tuned/common-data/toolkits/cu135.env",
         "source": "toolkits/cu135.env",
-        "outcome": "added",
+        "outcome": "unchanged",
         "sha256": "ade8357b9ee6a2981db55c2da9d2d5661cb3e9d8ae125aa2d4f7cd6f4fa8274f",
         "note": ""
       },
       {
         "dest": "tuned/common-data/toolkits/rtx50-win-cu134.env",
         "source": "toolkits/rtx50-win-cu134.env",
-        "outcome": "added",
+        "outcome": "unchanged",
         "sha256": "a04928415b2212e3b7bf0c3d8a13409b0bfbc005e9d8086c46a95ae2c3682c69",
         "note": ""
       },
       {
         "dest": "tuned/common.sh",
         "source": "tuned-common.sh",
-        "outcome": "updated",
+        "outcome": "unchanged",
         "sha256": "145702945e0e91e5f250516192d4b77db070c436e0f1e1c24f207b4e00b96d28",
         "note": ""
-      },
-      {
-        "dest": "tuned/common.sh.sha",
-        "source": null,
-        "outcome": "retired",
-        "sha256": null,
-        "note": "sync-common.sh file; see the record"
-      },
-      {
-        "dest": "tuned/common.sh.sync-report",
-        "source": null,
-        "outcome": "retired",
-        "sha256": null,
-        "note": "sync-common.sh file; see the record"
-      },
-      {
-        "dest": "tuned/sync-common.sh",
-        "source": null,
-        "outcome": "retired",
-        "sha256": null,
-        "note": "sync-common.sh file; see the record"
       }
     ]
   }
