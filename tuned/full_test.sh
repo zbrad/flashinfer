@@ -99,7 +99,7 @@ SITE_DIR="$(cd "${TESTDIR}" && "${PY}" -I -c 'import sysconfig; print(sysconfig.
 
 # Gates. A function, so its status comes back through the tee pipeline's PIPESTATUS.
 gate_checks() {
-    local rc=0 so n=0 host_only=0 ptx out any
+    local rc=0 out
     out="$(cd "${TESTDIR}" && "${PY}" -I -c 'import flashinfer; print(flashinfer.__file__)' 2>&1 | tail -1)"
     if [[ "${out}" == "${SITE_DIR}/"* ]]; then echo "  ok:   flashinfer is the wheel's: ${out}"
     else echo "  FAIL: flashinfer loads from '${out}', not from ${SITE_DIR}"; rc=1; fi
@@ -119,23 +119,11 @@ print("provider %s %s: %d modules, archs %s" % (p.distribution, p.version, len(p
 ' "${PROVIDER_TAG}" 2>&1 | tail -1)"
         if [[ "${out}" == "provider flashinfer-jit-cache-${PROVIDER_TAG} "* ]]; then echo "  ok:   ${out}"
         else echo "  FAIL: jit-cache provider not discovered: ${out}"; rc=1; fi
-        any=""
-        while IFS= read -r so; do
-            n=$((n + 1))
-            # A host-only module (no device code) has nothing to check for arch or PTX.
-            gpu_tuned_so_has_device_code "${so}" || { host_only=$((host_only + 1)); continue; }
-            any="${so}"
-            gpu_tuned_verify_arch "${so}" "${GPU_TUNED_FLASHINFER_ARCH}" >/dev/null || { echo "  FAIL: ${so#"${SITE_DIR}"/} is not exactly ${GPU_TUNED_FLASHINFER_ARCH}"; rc=1; }
-            # A cuobjdump that cannot run or read the file is a failure, not "no PTX" (H4).
-            ptx="$(cuobjdump --list-ptx "${so}" 2>&1)" || { echo "  FAIL: cuobjdump --list-ptx failed on ${so#"${SITE_DIR}"/}: ${ptx}"; rc=1; continue; }
-            # Only cuobjdump's "PTX file <n>: <name>" entries are PTX: its "No PTX file found" message quotes the file name,
-            # which can itself contain sm_<arch> (0.7.4's cake_vsa_sm120_*_sm_121a_*.so did, a false positive).
-            [[ -z "$(printf '%s\n' "${ptx}" | grep -E '^PTX file +[0-9]+:' || true)" ]] || { echo "  FAIL: ${so#"${SITE_DIR}"/} embeds PTX"; rc=1; }
-        done < <(find "${SITE_DIR}/flashinfer_data" "${SITE_DIR}/flashinfer_jit_cache" -name '*.so' 2>/dev/null | sort)
-        [[ ${n} -gt 0 ]] || { echo "  FAIL: no shared objects in the installed jit-cache"; rc=1; }
-        echo "  checked ${n} jit-cache shared objects (${host_only} host-only; the rest single-arch ${GPU_TUNED_FLASHINFER_ARCH}, no PTX)"
-        if [[ -n "${any}" ]] && gpu_tuned_verify_toolkit_libs "${any}"; then echo "  ok:   toolkit libraries resolve under ${CUDA_HOME}"
-        else echo "  FAIL: toolkit libraries do not resolve under ${CUDA_HOME}"; rc=1; fi
+        # Every jit-cache shared object with device code is single-arch with no PTX, and the toolkit libraries
+        # resolve (tuned-common gpu_tuned_verify_jit_cache, which replaced this loop). A module cuobjdump cannot
+        # classify is a failure, not host-only (H4).
+        gpu_tuned_verify_jit_cache "${GPU_TUNED_FLASHINFER_ARCH}" "${SITE_DIR}" "${SITE_DIR}/flashinfer_data" \
+            "${SITE_DIR}/flashinfer_jit_cache" || rc=1
     fi
     return "${rc}"
 }
