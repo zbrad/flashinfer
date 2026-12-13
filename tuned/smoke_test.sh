@@ -14,6 +14,44 @@
 # an abort cannot pass.
 set -uo pipefail
 
+FAILS=0
+fail() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
+ok() { echo "  ok:   $*"; }
+
+# smoke_check_stamps <site-dir> <expected> <description> <field=value>... -- check 3's stamp read-back (H7): every
+# shared object under <site-dir>/flashinfer_jit_cache with device code carries a build-info stamp with every
+# <field=value> (gpu_tuned_verify_build_info_json), and their number is <expected> (package-info's stamped_objects).
+# A host-only module (gpu_tuned_so_has_device_code rc 1) is skipped; one cuobjdump cannot classify (rc 2) is a FAIL
+# line and counts as a bad stamp (H4; package.py refuses to package such a module). Prints the ok or FAIL summary
+# through ok/fail; rc 1 on any failure. tuned/tests/test_smoke_test.py sources this file to test it.
+smoke_check_stamps() {
+    local site="$1" expected="$2" what="$3" so dc stamped=0 badstamp=0
+    shift 3
+    while IFS= read -r so; do
+        gpu_tuned_so_has_device_code "${so}"; dc=$?
+        [[ ${dc} -eq 1 ]] && continue
+        if [[ ${dc} -ne 0 ]]; then
+            fail "cannot tell whether ${so#"${site}/"} has device code"
+            badstamp=$((badstamp + 1))
+            continue
+        fi
+        if gpu_tuned_verify_build_info_json "${so}" "$@" >/dev/null 2>&1; then
+            stamped=$((stamped + 1))
+        else
+            badstamp=$((badstamp + 1))
+        fi
+    done < <(find "${site}/flashinfer_jit_cache" -name '*.so' | sort)
+    if [[ ${stamped} -eq ${expected} && ${badstamp} -eq 0 ]]; then
+        ok "${stamped} shared objects: build-info stamp reads back as ${what}"
+    else
+        fail "stamps: ${stamped} read back (packaged: ${expected}), ${badstamp} wrong or missing"
+        return 1
+    fi
+}
+
+# Sourced (by the test): the functions only.
+[[ "${BASH_SOURCE[0]}" == "${0}" ]] || return 0
+
 GPU_TUNED_ARG_VARIANT="${1:?usage: tuned/smoke_test.sh <variant>}"
 REPODIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPODIR}" || exit 1
@@ -41,10 +79,6 @@ PY="${GPU_TUNED_VENV_DIR}/bin/python"
 [[ -x "${PY}" ]] || { echo "ERROR: ${PY} not found. Run tuned/build.sh ${GPU_TUNED_VARIANT} first." >&2; exit 1; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
-FAILS=0
-fail() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
-ok() { echo "  ok:   $*"; }
-
 {
     echo "flashinfer tuned smoke test -- variant=${GPU_TUNED_VARIANT} cuda=${CUDA_VER} (${CUDA_TAG})"
     echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -112,27 +146,9 @@ PY
         [[ "${n_so}" -gt 0 && "${n_bad}" -eq 0 ]] && ok "all ${n_so} installed jit-cache shared objects are byte-identical to the packaged wheel's copies" \
             || fail "${n_bad} of ${n_so} installed shared objects differ from the packaged wheel: ${rest}"
 
-        stamped=0; unstamped=0; badstamp=0
-        while IFS= read -r so; do
-            # rc 1: host-only, nothing to stamp. rc 2: cuobjdump cannot tell, which is a failure, not a "no"
-            # (package.py refuses to package such a module; this used to skip it).
-            gpu_tuned_so_has_device_code "${so}"; dc=$?
-            [[ ${dc} -eq 1 ]] && continue
-            if [[ ${dc} -ne 0 ]]; then
-                fail "cannot tell whether ${so#"${SITE_DIR}/"} has device code"
-                badstamp=$((badstamp + 1))
-                continue
-            fi
-            if gpu_tuned_verify_build_info_json "${so}" "release=${VERSION}" "variant=${GPU_TUNED_VARIANT}" "cuda.tag=${CUDA_TAG}" >/dev/null 2>&1 \
-                && gpu_tuned_verify_build_info_json "${so}" "fork.commit=$(info built_commit)" >/dev/null 2>&1; then
-                stamped=$((stamped + 1))
-            else
-                badstamp=$((badstamp + 1))
-            fi
-        done < <(find "${SITE_DIR}/flashinfer_jit_cache" -name '*.so' | sort)
-        [[ ${stamped} -eq "$(info stamped_objects)" && ${badstamp} -eq 0 ]] \
-            && ok "${stamped} shared objects: build-info stamp reads back as release ${VERSION}, ${GPU_TUNED_VARIANT}, ${CUDA_TAG} and the build commit" \
-            || fail "stamps: ${stamped} read back (packaged: $(info stamped_objects)), ${badstamp} wrong or missing"
+        smoke_check_stamps "${SITE_DIR}" "$(info stamped_objects)" \
+            "release ${VERSION}, ${GPU_TUNED_VARIANT}, ${CUDA_TAG} and the build commit" \
+            "release=${VERSION}" "variant=${GPU_TUNED_VARIANT}" "cuda.tag=${CUDA_TAG}" "fork.commit=$(info built_commit)"
 
         first_so="$(find "${SITE_DIR}/flashinfer_jit_cache" -name '*.so' | sort | while IFS= read -r f; do gpu_tuned_so_has_device_code "${f}" && { echo "${f}"; break; }; done)"
         gpu_tuned_verify_toolkit_libs "${first_so}" && ok "toolkit libraries resolve under ${CUDA_HOME}" || fail "toolkit libraries do not resolve under ${CUDA_HOME}"
