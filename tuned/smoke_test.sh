@@ -114,7 +114,15 @@ PY
 
         stamped=0; unstamped=0; badstamp=0
         while IFS= read -r so; do
-            gpu_tuned_so_has_device_code "${so}" || continue
+            # rc 1: host-only, nothing to stamp. rc 2: cuobjdump cannot tell, which is a failure, not a "no"
+            # (package.py refuses to package such a module; this used to skip it).
+            gpu_tuned_so_has_device_code "${so}"; dc=$?
+            [[ ${dc} -eq 1 ]] && continue
+            if [[ ${dc} -ne 0 ]]; then
+                fail "cannot tell whether ${so#"${SITE_DIR}/"} has device code"
+                badstamp=$((badstamp + 1))
+                continue
+            fi
             if gpu_tuned_verify_build_info_json "${so}" "release=${VERSION}" "variant=${GPU_TUNED_VARIANT}" "cuda.tag=${CUDA_TAG}" >/dev/null 2>&1 \
                 && gpu_tuned_verify_build_info_json "${so}" "fork.commit=$(info built_commit)" >/dev/null 2>&1; then
                 stamped=$((stamped + 1))
