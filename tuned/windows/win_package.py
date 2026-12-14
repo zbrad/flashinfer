@@ -19,7 +19,8 @@ each and package-info.txt, written last (H2): its presence means every check pas
   ~/gh/tuned-common/windows/tuned-common.ps1. Its fields are computed here (tuned_common
   CheckoutProvenance, as on Linux); component= is the module's directory name, since
   every module library on Windows is module.dll.
-- Each wheel must pass tuned/windows/private_path_gate.py.
+- Each wheel gets a sha256 sidecar (win_sidecar.py) and must pass
+  tuned/windows/private_path_gate.py.
 
 Port of the unversioned rtx40-win packaging script of the 0.7.4 release (2026-11-17);
 its release facts (version pattern, upstream tag and base, MSVC version) now come from
@@ -44,9 +45,9 @@ from zipfile import ZipFile
 sys_path.insert(0, str(Path(__file__).resolve().parent))
 
 from win_settings import FORK_URL, WinSettings  # noqa: E402
+from win_sidecar import WinSidecar  # noqa: E402
 
 from tuned_common.checkout_provenance import CheckoutProvenance  # noqa: E402
-from tuned_common.sha256_sidecar import Sha256Sidecar  # noqa: E402
 
 LIBRARY_ENV = "GPU_TUNED_COMMON_PS1"
 DEFAULT_LIBRARY = Path("~/gh/tuned-common/windows/tuned-common.ps1")
@@ -232,11 +233,8 @@ class WinPackage:
             else:
                 copyfile(wheel, out)
                 self._say(f"{wheel.name.split('-')[0]}: copied unchanged")
-            # sha256sum's format with LF, written as bytes: tuned_common's Sha256Sidecar.write
-            # opens the file in text mode, which is CRLF on Windows.
-            digest = sha256(out.read_bytes()).hexdigest()
-            (s.dist_dir / f"{out.name}.sha256").write_bytes(f"{digest}  {out.name}\n".encode("ascii"))
-            problem = Sha256Sidecar.verify(str(out))
+            digest = WinSidecar.write(out)
+            problem = WinSidecar.verify(out)
             if problem:
                 raise WinPackageError(problem)
             sums.append(f"{out.name} {digest}")

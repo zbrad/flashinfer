@@ -26,8 +26,7 @@ from sys import path as sys_path
 sys_path.insert(0, str(Path(__file__).resolve().parent))
 
 from win_settings import WinSettings  # noqa: E402
-
-from tuned_common.sha256_sidecar import Sha256Sidecar  # noqa: E402
+from win_sidecar import WinSidecar  # noqa: E402
 
 DROP_FROM_PATH = ("nvidia gpu computing toolkit", "microsoft visual studio")
 
@@ -61,7 +60,7 @@ class WinCheck:
         if len(wheels) != 3 or len(torch) != 1:
             raise WinCheckError(f"need 3 packaged wheels and 1 torch wheel, found {len(wheels)} and {len(torch)}")
         for wheel in wheels:
-            problem = Sha256Sidecar.verify(str(wheel))
+            problem = WinSidecar.verify(wheel)
             if problem:
                 raise WinCheckError(problem)
         version = wheels[0].name.split("-")[1]
