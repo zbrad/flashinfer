@@ -461,6 +461,20 @@ def build_cuda_cflags(
     return cuda_cflags
 
 
+def _windows_torch_lib(torch_lib_path: Path, name: str) -> str:
+    """Import library for torch's <name> DLL: <name>.lib, or <name>-tuned.lib if only that exists.
+
+    zbrad/flashinfer tuned-builds: the zbrad/pytorch Windows wheels name their DLLs and
+    import libraries <name>-tuned (c10-tuned.lib, torch_cuda-tuned.lib, ...), so a
+    stock name would not link (LNK1181).
+    """
+    if (torch_lib_path / f"{name}.lib").exists():
+        return f"{name}.lib"
+    if (torch_lib_path / f"{name}-tuned.lib").exists():
+        return f"{name}-tuned.lib"
+    return f"{name}.lib"
+
+
 def _ninja_windows_path(path) -> str:
     # In a ninja build line, ":" ends the outputs and a space separates paths.
     return str(path).replace("$", "$$").replace(" ", "$ ").replace(":\\", "$:\\")
@@ -500,14 +514,14 @@ def generate_ninja_build_for_op(
             f'"/LIBPATH:$cuda_home\\lib\\{cuda_lib_arch}"',
             f'"/LIBPATH:{tvm_ffi_lib_path}"',
             f'"/LIBPATH:{torch_lib_path}"',
-            "c10.lib",
-            "c10_cuda.lib",
-            "torch.lib",
-            "torch_cuda.lib",
+            *(
+                _windows_torch_lib(torch_lib_path, name)
+                for name in ("c10", "c10_cuda", "torch", "torch_cuda")
+            ),
             "cudart.lib",
             "cuda.lib",
             "tvm_ffi.lib",
-            "torch_python.lib",
+            _windows_torch_lib(torch_lib_path, "torch_python"),
         ]
     else:
         ldflags = [
