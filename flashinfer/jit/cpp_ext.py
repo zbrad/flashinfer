@@ -461,6 +461,22 @@ def build_cuda_cflags(
     return cuda_cflags
 
 
+def object_file_name(module_name: str, source: Path) -> str:
+    """Object file name for one source of a module: <dir>_<stem>.cuda.o (or .o).
+
+    zbrad/flashinfer tuned-builds: on Windows a source generated into the module's own
+    directory (its parent is named after the module) drops the <dir>_ prefix. The object
+    sits in a directory already named after the module, so the prefix repeats a module
+    name of about 100 characters, and the dense FA2 AOT set then needs paths past
+    MAX_PATH (277 characters before any build root). Sources from other directories
+    keep the prefix, so two objects of one module cannot collide; Linux is unchanged.
+    """
+    suffix = ".cuda.o" if source.suffix == ".cu" else ".o"
+    if is_windows and source.parent.name == module_name:
+        return f"{source.stem}{suffix}"
+    return f"{source.parent.name}_{source.stem}{suffix}"
+
+
 def _windows_torch_lib(torch_lib_path: Path, name: str) -> str:
     """Import library for torch's <name> DLL: <name>.lib, or <name>-tuned.lib if only that exists.
 
@@ -675,7 +691,7 @@ def generate_ninja_build_for_op(
         is_cuda = source.suffix == ".cu"
         object_suffix = ".cuda.o" if is_cuda else ".o"
         cmd = "cuda_compile" if is_cuda else "compile"
-        obj_name = f"{source.parent.name}_{source.stem}{object_suffix}"
+        obj_name = object_file_name(name, source)
         obj = ninja_path((output_dir / obj_name).resolve())
         objects.append(obj)
         lines.append(f"build {obj}: {cmd} {ninja_path(source.resolve())}")

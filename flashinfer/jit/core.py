@@ -525,11 +525,10 @@ class JitSpecNvcc(JitSpec):
     def get_object_paths(self) -> List[Path]:
         object_paths = []
         jit_dir = self.build_dir
+        from .cpp_ext import object_file_name
+
         for source in self.sources:
-            is_cuda = source.suffix == ".cu"
-            object_suffix = ".cuda.o" if is_cuda else ".o"
-            obj_name = f"{source.parent.name}_{source.stem}{object_suffix}"
-            object_paths.append(jit_dir / obj_name)
+            object_paths.append(jit_dir / object_file_name(self.name, source))
         return object_paths
 
     @property
