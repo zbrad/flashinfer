@@ -2,7 +2,7 @@
 
     pwsh -File tuned\\<variant>\\run.ps1 build      (or: python -I tuned\\windows\\win_build.py <variant>)
 
-Run in a shell where the variant's MSVC toolset (cl.exe, VCToolsVersion) and CUDA
+Run in a shell where the variant's MSVC toolset (cl.exe) and CUDA
 toolkit (nvcc.exe, CUDA_PATH) are active and uv is on PATH; this checks them and sets
 nothing machine-specific. It makes the build venv tuned/build/<variant>/<cuda-tag>/venv
 (the published zbrad/pytorch wheel of tuned/<variant>/variant.env, sha256 checked;
@@ -84,11 +84,14 @@ class WinBuild:
         for tool in ("cl", "nvcc", "uv", "git"):
             if which(tool) is None:
                 raise WinBuildError(f"{tool} is not on PATH")
-        toolset = self.env.get("VCToolsVersion", "").rstrip("\\")
+        # The toolset is the MSVC\<version>\ directory cl.exe runs from: vcvars sets
+        # VCToolsVersion, but not every developer-shell setup does.
+        cl_dir = search(r"[\\/]MSVC[\\/]([0-9.]+)[\\/]bin[\\/]", which("cl") or "")
+        toolset = cl_dir.group(1) if cl_dir else ""
         if not toolset.startswith(self.s.msvc_toolset + "."):
             raise WinBuildError(
-                f"VCToolsVersion is {toolset!r}; {self.s.device.variant} builds with MSVC "
-                f"{self.s.msvc_toolset} (start its developer shell first)"
+                f"cl.exe on PATH is MSVC {toolset or '(unknown)'!s}; {self.s.device.variant} "
+                f"builds with MSVC {self.s.msvc_toolset} (start its developer shell first)"
             )
         found["msvc"] = toolset
         nvcc = run(["nvcc", "--version"], stdout=PIPE, text=True, check=False).stdout
