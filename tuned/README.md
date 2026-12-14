@@ -19,9 +19,11 @@ CUDA_TAG=cu134 bash tuned/publish.sh gb10      # publishes exactly what release.
 |---|---|
 | `env.sh` | device, toolkit and tree setup; sourced by every script |
 | `repo.env` | flashinfer-only settings: pinned torch wheel, toolkit restriction, the `GPU_TUNED_AOT_*` kernel lists |
-| `common.sh`, `common-data/`, `vendor.json` | vendored from tuned-common; refresh with `python3 tools/vendor.py --repo <this repo> sync`, run from a tuned-common checkout |
+| `common.sh`, `common-py/`, `common-data/`, `vendor.json` | vendored from tuned-common (`common-py/` is the `tuned_common` package the shell functions and `package.py` run on); refresh with `python3 tools/vendor.py --repo <this repo> sync`, run from a tuned-common checkout |
 | `build.sh`, `wheel.sh`, `full_test.sh`, `package.sh`, `smoke_test.sh`, `release.sh`, `publish.sh` | the stages above (`build.sh` makes the venv, then `wheel.sh` makes the wheels and the label) |
+| `package.py` | the packaging itself: `package.sh` checks and activates the build venv, then runs it; its docstring says what it checks and writes |
 | `tests/extra_tests.sh` | checks run before a release, outside the gates: vLLM's acceptance test against these wheels with JIT disabled, and a slice of flashinfer's own `tests/` (XQA batch decode for the shipped shapes, Mamba selective state update) |
+| `tests/test_package_py.py`, `tests/test_smoke_test.py` | pytest for `package.py` and for `smoke_test.sh`'s stamp read-back, with a fake `cuobjdump`; each file's docstring gives the command (run from an empty directory) |
 | `tests/jit_cache_coverage.py` | with `FLASHINFER_DISABLE_JIT=1` and an empty workspace: `trtllm_utils`, every configured XQA shape and a decode kernel must load from the cache, and nothing may compile |
 | `docs/gb10_build.md` | why the jit-cache exists, what it covers, how vLLM uses it |
 | `docs/shape_survey.md` | which model shapes the jit-cache does and does not cover: a Hugging Face config survey plus small-model runs, with each claim labeled config, measured or inferred |
