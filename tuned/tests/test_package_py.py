@@ -3,7 +3,7 @@
 Run from an empty directory, so upstream's pytest configuration is not picked up:
 
     cd "$(mktemp -d)" && uv run -q --no-project --python python3.14 \\
-        --with 'pytest<9.2' --with wheel python -I -m pytest -q -p no:cacheprovider \\
+        --with 'pytest>=9.2.0' --with wheel python -I -m pytest -q -p no:cacheprovider \\
         <repo>/tuned/tests/test_package_py.py
 
 The wheels are real (`python -m wheel pack`); cuobjdump is a fake on PATH that
