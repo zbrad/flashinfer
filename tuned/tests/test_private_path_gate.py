@@ -3,7 +3,7 @@
 Run from an empty directory, so upstream's pytest configuration is not picked up:
 
     cd "$(mktemp -d)" && uv run -q --no-project --python python3.14 \\
-        --with 'pytest<9.2' python -I -m pytest -q -p no:cacheprovider \\
+        --with 'pytest>=9.2.0' python -I -m pytest -q -p no:cacheprovider \\
         <repo>/tuned/tests/test_private_path_gate.py
 
 The private patterns here are made-up stand-ins (the real list lives outside the repo).
