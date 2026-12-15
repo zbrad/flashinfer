@@ -3,7 +3,7 @@
 Run from an empty directory, so upstream's pytest configuration is not picked up:
 
     cd "$(mktemp -d)" && uv run -q --no-project --python python3.14 \\
-        --with 'pytest<9.2' python -I -m pytest -q -p no:cacheprovider \\
+        --with 'pytest>=9.2.0' python -I -m pytest -q -p no:cacheprovider \\
         <repo>/tuned/tests/test_smoke_test.py
 
 smoke_test.sh returns after its functions when sourced, so these tests run the real
