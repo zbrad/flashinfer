@@ -29,8 +29,8 @@ build.sh -> full_test.sh -> package.sh -> smoke_test.sh -> (review and commit th
 ## What the build produces
 
 Into `tuned/build/<cuda-tag>/wheel/`, unstamped, both with the same local version
-`+gb10.cu134.<YYYYMMDD>[.<seq>]` (the date is the UTC commit date of HEAD; the sequence is the lowest unused tag on
-origin; flashinfer's own `_check_jit_cache_version` refuses a pair whose versions differ):
+`+gb10.cu134.<YYYYMMDDhhmm>` (the UTC clock when `wheel.sh` allocates it; older releases carry `<YYYYMMDD>.<seq>`;
+flashinfer's own `_check_jit_cache_version` refuses a pair whose versions differ):
 
 1. **`flashinfer_python-*.whl`** (`py3-none-any`): Python source plus `csrc/`/`include/`, no compiled CUDA
    binary. It exists so `import flashinfer` works in another venv (e.g. vLLM's).
