@@ -6,9 +6,9 @@
 #
 #   CUDA_TAG=cu134 bash tuned/wheel.sh gb10     (normally run by tuned/build.sh)
 #
-# All wheels carry the same local version, +<variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (E1): flashinfer's own
-# _check_jit_cache_version refuses a set whose versions differ. The label is allocated once, here (E3/E4): HEAD's UTC
-# commit date and the lowest unused sequence among origin's tags. release-label and build-commit are written last, so
+# All wheels carry the same local version, +<variant>.cu<cuda>.<YYYYMMDDhhmm> (E1): flashinfer's own
+# _check_jit_cache_version refuses a set whose versions differ. The label is allocated once, here (E3/E4): the UTC
+# clock now. release-label and build-commit are written last, so
 # their presence means the build finished.
 #
 # Since the merge of upstream v0.7.2.post1 the jit-cache is two wheels (upstream's provider-wheel layout): the provider
