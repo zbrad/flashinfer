@@ -14,9 +14,14 @@ time. It needs a GPU of the target architecture. It lives outside
 source hash, so an edit here would otherwise invalidate the shipped kernels.
 
 ``FORMS`` are the flag combinations vLLM requests for the Qwen3.5-family GDN
-layers (head_k_dim 128, BF16 activations, FP32 state), recorded 2026-12-19 from
-Qwen3.8-27B and Ornith-1.5-35B-A3B-NVFP4 under vLLM 0.35.0 with prefix caching
-on; both models request the same six.
+layers (head_k_dim 128, BF16 activations, FP32 state). The first six were
+recorded 2026-12-19 from Qwen3.8-27B and Ornith-1.5-35B-A3B-NVFP4 serving under
+vLLM 0.35.0rc1.dev990 with prefix caching on (both request the same six); an
+earlier version of this note said 0.35.0, which was wrong. The last two come from
+vLLM 0.35.0's ``_warmup_flashinfer_prefill_variants``: checkpoints without state
+indices, with and without checkpoint slots. Serving passes state indices, so only
+that warmup asks for them; without them it fails on MissingJITCacheError, which
+vLLM logs as a warning and skips the rest of the warmup.
 
     python -m flashinfer.gdn_kernels.delta_rule_sm120_replay \\
         --arch sm121a --out-dir <jit_cache_dir>
@@ -73,6 +78,18 @@ class delta_rule_sm120_replay:
             "state_indices": True,
             "checkpoints": True,
             "output_indices": True,
+            "checkpoint_indices": True,
+        },
+        {
+            "state_indices": False,
+            "checkpoints": True,
+            "output_indices": False,
+            "checkpoint_indices": False,
+        },
+        {
+            "state_indices": False,
+            "checkpoints": True,
+            "output_indices": False,
             "checkpoint_indices": True,
         },
     )

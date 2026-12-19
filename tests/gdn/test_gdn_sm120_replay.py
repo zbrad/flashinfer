@@ -28,6 +28,8 @@ EXPECTED = [
     "_FullyFusedDeltaRuleSm120_b89392df549be619a7abf8bb",
     "_FullyFusedDeltaRuleSm120_504637660c8f8dc2fd485b51",
     "_FullyFusedDeltaRuleSm120_fc932243824230b2b00e2402",
+    "_FullyFusedDeltaRuleSm120_2d25968585737a0a4e4c9019",
+    "_FullyFusedDeltaRuleSm120_200d4352aa9f36dce08b603e",
 ]
 MODULE_DIR = "gdn_delta_rule_dsl_sm121a_cute_dsl"
 RUN_FORMS = """
