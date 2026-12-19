@@ -69,6 +69,8 @@ echo "Auditing already-installed tuned packages"
 # Non-fatal: surfaces a stock torch that replaced the tuned one, or a stray flashinfer-cubin, before the build relies on it.
 gpu_tuned_audit_pinned pip "torch=${GPU_TUNED_VARIANT}"
 gpu_tuned_audit_stray pip flashinfer-cubin
+# Fatal (H15): every zbrad-published package in the build venv is zbrad's build; torch at its repo.env pin.
+gpu_tuned_check_zbrad_builds "${VENV_DIR}" "${GPU_TUNED_VARIANT}" <(echo "torch @ ${GPU_TUNED_TORCH_WHEEL_URL}") || exit 1
 echo "Validating the installed torch build-info stamp carries provenance for this variant"
 TORCH_CUDA_SO="$(python3 -c 'import os, torch; print(os.path.join(os.path.dirname(torch.__file__), "lib", "libtorch_cuda-tuned.so"))')"
 gpu_tuned_verify_build_info_json "${TORCH_CUDA_SO}" "variant=${GPU_TUNED_VARIANT}" "package=torch" || exit 1
