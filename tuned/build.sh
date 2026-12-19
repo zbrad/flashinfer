@@ -46,7 +46,21 @@ pip install build wheel "packaging>=24.2"
 echo "Installing the pinned torch wheel"
 pip install "${GPU_TUNED_TORCH_WHEEL_URL}"
 echo "Installing flashinfer's requirements (torch stays the pinned wheel)"
-grep -v '^torch$' requirements.txt | pip install -r /dev/stdin
+if [[ -n "${GPU_TUNED_CUTE_DSL_PINS}" ]]; then
+    # As constraints, so requirements.txt's floors resolve to exactly these (tuned/repo.env, GPU_TUNED_CUTE_DSL_PINS).
+    CUTE_DSL_CONSTRAINTS="$(mktemp)"
+    printf '%s\n' ${GPU_TUNED_CUTE_DSL_PINS} | sed 's/\[[^]]*\]//' > "${CUTE_DSL_CONSTRAINTS}"
+    grep -v '^torch$' requirements.txt | pip install -c "${CUTE_DSL_CONSTRAINTS}" -r /dev/stdin ${GPU_TUNED_CUTE_DSL_PINS}
+    rm -f "${CUTE_DSL_CONSTRAINTS}"
+    echo "Verifying the CuTe-DSL toolchain pins"
+    for pin in ${GPU_TUNED_CUTE_DSL_PINS}; do
+        name="${pin%%==*}"; name="${name%%\[*}"; want="${pin##*==}"
+        have="$(python3 -c "from importlib.metadata import version; print(version('${name}'))" 2>/dev/null)"
+        [[ "${have}" == "${want}" ]] || { echo "ERROR: ${name} is ${have:-not installed}, tuned/repo.env pins ${want}." >&2; exit 1; }
+    done
+else
+    grep -v '^torch$' requirements.txt | pip install -r /dev/stdin
+fi
 # The current setuptools (at least GPU_TUNED_SETUPTOOLS_MIN), installed last so nothing above can hold it back
 # (C8, tuned-common). The pinned tuned torch needs only setuptools>=77.0.3.
 gpu_tuned_install_setuptools || exit 1
