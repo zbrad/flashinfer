@@ -183,6 +183,29 @@ def _build_aot_modules(verbose: bool = True) -> None:
 
         jit_env.FLASHINFER_JIT_DIR = build_dir / "cute_dsl"
         compile_and_package_cute_dsl(config.provider_tag, jit_cache_dir)
+    if os.environ.get("FLASHINFER_JIT_CACHE_GDN_SM12X_REPLAY") == "1":
+        # zbrad tuned-builds: the SM12x GDN prefill kernels, compiled by replaying the
+        # real launcher on this machine's GPU (flashinfer/gdn_kernels/
+        # delta_rule_sm120_replay.py). A separate process from the source tree, so
+        # the JIT directory and providers are set before flashinfer is imported.
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "flashinfer.gdn_kernels.delta_rule_sm120_replay",
+                "--arch",
+                config.provider_tag,
+                "--out-dir",
+                str(jit_cache_dir),
+            ],
+            cwd=PROJECT_ROOT,
+            env={
+                **os.environ,
+                "PYTHONPATH": str(PROJECT_ROOT),
+                "FLASHINFER_DISABLE_JIT": "",
+            },
+            check=True,
+        )
     _write_provider_manifest(jit_cache_dir)
 
 

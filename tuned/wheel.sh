@@ -105,6 +105,7 @@ if [[ "${GPU_TUNED_NEEDS_AOT_JIT_CACHE}" == "true" ]]; then
     export FLASHINFER_AOT_ADD_ACT="${GPU_TUNED_AOT_ADD_ACT}"
     export FLASHINFER_AOT_ADD_MISC="${GPU_TUNED_AOT_ADD_MISC}"
     export FLASHINFER_AOT_ADD_XQA="${GPU_TUNED_AOT_ADD_XQA}"
+    if [[ "${GPU_TUNED_AOT_GDN_SM12X_REPLAY}" == "true" ]]; then export FLASHINFER_JIT_CACHE_GDN_SM12X_REPLAY=1; else unset FLASHINFER_JIT_CACHE_GDN_SM12X_REPLAY; fi
     # Optional XQA shape lists (flashinfer/aot.py); unset keeps upstream's defaults.
     [[ -n "${GPU_TUNED_AOT_XQA_INPUT_TYPE:-}" ]] && export FLASHINFER_AOT_XQA_INPUT_TYPE="${GPU_TUNED_AOT_XQA_INPUT_TYPE}"
     [[ -n "${GPU_TUNED_AOT_XQA_FP8_KV_CACHE:-}" ]] && export FLASHINFER_AOT_XQA_FP8_KV_CACHE="${GPU_TUNED_AOT_XQA_FP8_KV_CACHE}"
